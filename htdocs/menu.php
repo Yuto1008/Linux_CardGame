@@ -1,51 +1,142 @@
 <?php
-// データベース接続設定
+// データベース接続・セッション開始
 require_once 'common.php';
 
-$message = '';
-
-// ユーザー作成フォームが送信された場合の処理
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_user']) && !empty($_POST['user_name'])) {
-    $userName = $_POST['user_name'];
-    try {
-        $pdo = getDb();
-
-        $sql = "INSERT INTO users (user_name) VALUES (:user_name)";
-        $stmt = $pdo->prepare($sql);
-        $stmt->bindParam(':user_name', $userName, PDO::PARAM_STR);
-        $stmt->execute();
-
-        $message = "新しいユーザー「" . htmlspecialchars($userName) . "」を作成しました。";
-
-    } catch (PDOException $e) {
-        $message = "エラー: " . $e->getMessage();
-    }
+// ユーザーがログイン（選択）されていない場合はユーザー選択画面へ
+if (!isset($_SESSION['user_id'])) {
+    header('Location: select_user.php');
+    exit;
 }
 
-$title = 'メニュー';
+$userId = $_SESSION['user_id'];
+$message = '';
+$earnedLogs = 0;
+
+try {
+    $pdo = getDb();
+
+    // 1. 現在のユーザー情報とサーバーの生産効率を取得
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE user_id = :id");
+    $stmt->execute([':id' => $userId]);
+    $user = $stmt->fetch();
+
+    if ($user) {
+        // --- 放置報酬（ログ生産）の計算 ---
+        $now = new DateTime();
+        $lastUpdate = new DateTime($user['last_update']);
+        $interval = $now->diff($lastUpdate);
+        
+        // 経過時間を分単位で計算
+        $minutesPassed = ($interval->days * 24 * 60) + ($interval->h * 60) + $interval->i;
+
+        if ($minutesPassed > 0) {
+            $logRate = 10; // 1分あたりのログ生産量（パーツによってここを変える）
+            $earnedLogs = $minutesPassed * $logRate;
+
+            // データベースのログ残高と最終更新時間を更新
+            $updateStmt = $pdo->prepare("UPDATE users SET logs = logs + :earned, last_update = NOW() WHERE user_id = :id");
+            $updateStmt->execute([
+                ':earned' => $earnedLogs,
+                ':id' => $userId
+            ]);
+
+            // 表示用に最新データを再取得
+            $stmt->execute([':id' => $userId]);
+            $user = $stmt->fetch();
+            
+            $message = "お帰りなさい！不在の間に " . number_format($earnedLogs) . " 行のログが蓄積されました。";
+        }
+    }
+} catch (PDOException $e) {
+    $error = "データベースエラー: " . $e->getMessage();
+}
+
+$title = 'サーバー管理画面';
 require_once 'header.php';
 ?>
 
-<div style="border: 1px solid #ccc; padding: 15px; margin-bottom: 20px; border-radius: 5px;">
-    <h2>ユーザー作成</h2>
-    <?php if ($message): ?>
-        <p style="background-color: #f0f0f0; padding: 10px; border-left: 5px solid #007bff;"><?php echo $message; ?></p>
-    <?php endif; ?>
-    <form action="menu.php" method="post">
-        <input type="text" name="user_name" placeholder="新しいユーザー名" required>
-        <button type="submit" name="create_user">作成</button>
+<style>
+    .terminal-window {
+        background-color: #1e1e1e;
+        color: #00ff00;
+        font-family: 'Courier New', Courier, monospace;
+        padding: 20px;
+        border-radius: 8px;
+        border: 2px solid #444;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        margin-bottom: 20px;
+    }
+    .status-bar {
+        display: flex;
+        justify-content: space-between;
+        background: #333;
+        padding: 10px;
+        color: white;
+        border-radius: 5px;
+        margin-bottom: 20px;
+    }
+    .menu-list {
+        list-style: none;
+        padding: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 10px;
+    }
+    .menu-item {
+        background: #f8f9fa;
+        border: 1px solid #ddd;
+        padding: 15px;
+        text-align: center;
+        text-decoration: none;
+        color: #333;
+        border-radius: 5px;
+        transition: 0.3s;
+    }
+    .menu-item:hover {
+        background: #e9ecef;
+        transform: translateY(-2px);
+    }
+    .log-added {
+        color: #ff0;
+        font-weight: bold;
+    }
+</style>
+
+<div class="status-bar">
+    <span>👤 ユーザー: <strong><?php echo htmlspecialchars($user['user_name']); ?></strong></span>
+    <span>💰 Sudoコイン: <strong><?php echo number_format($user['sudo_coins']); ?></strong> SC</span>
+    <span>📄 累積ログ: <strong><?php echo number_format($user['logs']); ?></strong> lines</span>
+</div>
+
+<?php if ($message): ?>
+    <p style="background: #e3f2fd; color: #0d47a1; padding: 15px; border-radius: 5px; border-left: 5px solid #2196f3;">
+        <?php echo $message; ?>
+    </p>
+<?php endif; ?>
+
+<div class="terminal-window">
+    <h3>> SYSTEM_STATUS: ONLINE</h3>
+    <p>Last Login: <?php echo $user['last_update']; ?></p>
+    <p>Current Load: [||||------] 42%</p>
+    <p>Log Generation Rate: 10 lines/min</p>
+    <p>Server Up Time: 99.9%</p>
+    <hr style="border-color: #333;">
+    <p class="log-added">>> ログファイルをスキャン中... 正常に稼働しています。</p>
+</div>
+
+<h2>実行コマンドを選択してください</h2>
+<div class="menu-list">
+    <a href="gacha_form.php" class="menu-item">📦 ガチャを引く<br><small>(パーツを入手)</small></a>
+    <a href="forge_entrance.php" class="menu-item">🛠 サーバー強化<br><small>(ログを消費して進化)</small></a>
+    <a href="battle_entrance.php" class="menu-item">⚔️ セキュリティバトル<br><small>(バグと戦う)</small></a>
+    <a href="select_user.php" class="menu-item">👤 ユーザー切替</a>
+    <a href="ranking.php" class="menu-item">🏆 ランキング</a>
+</div>
+
+<div style="margin-top: 30px; text-align: center;">
+    <form action="menu.php" method="get">
+        <button type="submit" style="padding: 10px 20px;">画面を更新(ログを回収)</button>
     </form>
 </div>
 
-<h1>メニュー</h1>
-<p>実行したい操作を選択してください。</p>
-<ul>
-    <li><a href="select_user.php">ユーザー選択</a></li>
-    <li><a href="forge_entrance.php">アイテム強化</a></li>
-    <li><a href="gacha_form.php">ガチャを引く</a></li>
-    <li><a href="battle_entrance.php">バトル開始</a></li>
-    <li><a href="ranking.php">対戦ランキングを見る</a></li>
-</ul>
-<?php
-require_once 'footer.php';
-?>
+<?php require_once 'footer.php'; ?>

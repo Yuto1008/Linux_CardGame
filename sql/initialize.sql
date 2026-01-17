@@ -1,107 +1,60 @@
-CREATE USER IF NOT EXISTS 'data_user'@'localhost' IDENTIFIED BY 'data';
-GRANT ALL PRIVILEGES ON * . * TO 'data_user'@'localhost';
-
-CREATE USER IF NOT EXISTS 'data_user'@'%' IDENTIFIED BY 'data';
-GRANT ALL PRIVILEGES ON * . * TO 'data_user'@'%';
-alter user 'data_user'@'%' identified with mysql_native_password by 'data';
-
-DROP DATABASE IF EXISTS lecture_db;
-CREATE DATABASE IF NOT EXISTS lecture_db;
-
-use lecture_db;
-
-DROP TABLE IF EXISTS items;
-CREATE TABLE IF NOT EXISTS items (
-    item_id INT PRIMARY KEY,
-    item_name VARCHAR(255),
-    item_image VARCHAR(255),
-    attack INT DEFAULT 0,
-    defense INT DEFAULT 0
-);
-
-insert into items (item_id, item_name, item_image, attack, defense) values (1, '神レアアイテム', 'f048.png', 100, 100);
-insert into items (item_id, item_name, item_image, attack, defense) values (2, '超レアアイテム', 'f042.png', 50, 50);
-insert into items (item_id, item_name, item_image, attack, defense) values (3, 'レアアイテム', 'f041.png', 20, 20);
-insert into items (item_id, item_name, item_image, attack, defense) values (4, '普通のアイテム', 'f040.png', 10, 10);
-insert into items (item_id, item_name, item_image, attack, defense) values (5, 'ガラクタ', 'f039.png', 1, 1);
-
-DROP TABLE IF EXISTS users;
-CREATE TABLE IF NOT EXISTS users (
-    user_id INT PRIMARY KEY AUTO_INCREMENT,
-    user_name VARCHAR(255) NOT NULL
-);
-
+-- 1. 既存のテーブルを削除（新しく作り直す場合）
+SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS server_slots;
 DROP TABLE IF EXISTS user_items;
-CREATE TABLE IF NOT EXISTS user_items (
-    user_item_id INT PRIMARY KEY AUTO_INCREMENT, 
+DROP TABLE IF EXISTS items;
+DROP TABLE IF EXISTS users;
+SET FOREIGN_KEY_CHECKS = 1;
+
+-- 2. ユーザーテーブル
+-- 放置報酬を計算するために logs, sudo_coins, last_update を追加しています
+CREATE TABLE users (
+    user_id INT AUTO_INCREMENT PRIMARY KEY,
+    user_name VARCHAR(50) NOT NULL UNIQUE,
+    logs BIGINT DEFAULT 0,                 -- 蓄積されたログ（経験値的なリソース）
+    sudo_coins INT DEFAULT 1000,           -- ガチャ等で使う通貨
+    last_update TIMESTAMP DEFAULT CURRENT_TIMESTAMP, -- 最後にログを計算した時間
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 3. アイテム（カード）マスターテーブル
+CREATE TABLE items (
+    item_id INT AUTO_INCREMENT PRIMARY KEY,
+    item_name VARCHAR(100) NOT NULL,
+    item_type ENUM('CPU', 'MEM', 'OS', 'CMD') NOT NULL, -- パーツの種類
+    rarity ENUM('N', 'R', 'SR', 'SSR') NOT NULL,        -- レアリティ
+    base_log_rate INT DEFAULT 0,                        -- 1分あたりのログ生成量
+    base_power INT DEFAULT 0,                           -- バトルでの強さ
+    description TEXT
+);
+
+-- 4. ユーザー所持アイテムテーブル
+CREATE TABLE user_items (
+    id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     item_id INT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    level INT DEFAULT 1,
     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
-    FOREIGN KEY (item_id) REFERENCES items(item_id) ON DELETE CASCADE
+    FOREIGN KEY (item_id) REFERENCES items(item_id)
 );
 
-DROP TABLE IF EXISTS craft_recipes;
-CREATE TABLE IF NOT EXISTS craft_recipes (
-    recipe_id INT PRIMARY KEY AUTO_INCREMENT,
-    target_item_id INT NOT NULL,
-    material_item_id INT NOT NULL,
-    material_count INT DEFAULT 1,
-    UNIQUE (target_item_id, material_item_id),
-    FOREIGN KEY (target_item_id) REFERENCES items(item_id),
-    FOREIGN KEY (material_item_id) REFERENCES items(item_id)
-);
-
-INSERT INTO craft_recipes (target_item_id, material_item_id, material_count) VALUES (1, 2, 1);
-INSERT INTO craft_recipes (target_item_id, material_item_id, material_count) VALUES (2, 3, 1);
-INSERT INTO craft_recipes (target_item_id, material_item_id, material_count) VALUES (3, 4, 1);
-INSERT INTO craft_recipes (target_item_id, material_item_id, material_count) VALUES (4, 5, 1);
-
-DROP TABLE IF EXISTS gacha_items;
-CREATE TABLE IF NOT EXISTS gacha_items (
-    gacha_id INT,
-    item_id INT,
-    weight INT,
-    PRIMARY KEY (gacha_id, item_id)
-);
-
-insert into gacha_items (gacha_id, item_id, weight) values (1, 5, 400);
-insert into gacha_items (gacha_id, item_id, weight) values (1, 4, 300);
-insert into gacha_items (gacha_id, item_id, weight) values (1, 3, 200);
-insert into gacha_items (gacha_id, item_id, weight) values (1, 2, 90);
-insert into gacha_items (gacha_id, item_id, weight) values (1, 1, 10);
-
-DROP TABLE IF EXISTS user_gacha_histories;
-CREATE TABLE IF NOT EXISTS user_gacha_histories (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    history_id INT,
-    gacha_id INT,
-    item_id INT,
-    user_id INT,
-    INDEX idx_user_gacha (user_id, gacha_id),
-    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
-);
-
-DROP TABLE IF EXISTS battle_histories;
-CREATE TABLE IF NOT EXISTS battle_histories (
-    battle_history_id INT PRIMARY KEY AUTO_INCREMENT,
-    user_id INT NOT NULL,
-    opponent_user_id INT NOT NULL,
-    result ENUM('win', 'lose', 'draw') NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
-    FOREIGN KEY (opponent_user_id) REFERENCES users(user_id) ON DELETE CASCADE
-);
-
-DROP TABLE IF EXISTS battle_summaries;
-CREATE TABLE IF NOT EXISTS battle_summaries (
+-- 5. サーバー装着スロット（案Cのキモ）
+CREATE TABLE server_slots (
     user_id INT PRIMARY KEY,
-    win_count INT NOT NULL DEFAULT 0,
-    lose_count INT NOT NULL DEFAULT 0,
-    draw_count INT NOT NULL DEFAULT 0,
-    total_battles INT NOT NULL DEFAULT 0,
-    win_rate DECIMAL(5, 2) NOT NULL DEFAULT 0.00,
-    `rank` INT NOT NULL DEFAULT 0,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+    cpu_user_item_id INT DEFAULT NULL,
+    mem_user_item_id INT DEFAULT NULL,
+    os_user_item_id INT DEFAULT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    FOREIGN KEY (cpu_user_item_id) REFERENCES user_items(id),
+    FOREIGN KEY (mem_user_item_id) REFERENCES user_items(id),
+    FOREIGN KEY (os_user_item_id) REFERENCES user_items(id)
 );
+
+-- 6. 初期マスターデータの投入（サンプル）
+INSERT INTO items (item_name, item_type, rarity, base_log_rate, base_power, description) VALUES
+('Pentium 4', 'CPU', 'N', 5, 10, '古いCPU。ログの生成速度は遅い。'),
+('Core i9', 'CPU', 'SR', 50, 100, '高性能CPU。大量のログを処理できる。'),
+('8GB DDR4', 'MEM', 'N', 2, 5, '標準的なメモリ。'),
+('64GB DDR5', 'MEM', 'SSR', 30, 80, '爆速メモリ。サーバーの安定感が違う。'),
+('Ubuntu 22.04', 'OS', 'R', 10, 20, '使いやすい定番OS。'),
+('Arch Linux', 'OS', 'SSR', 100, 50, '構成が難しいが、極めれば最強のログ生成効率を誇る。');
