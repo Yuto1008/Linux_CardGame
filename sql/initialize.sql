@@ -1,3 +1,6 @@
+CREATE USER IF NOT EXISTS 'data_user'@'%' IDENTIFIED BY 'data';
+GRANT ALL PRIVILEGES ON * . * TO 'data_user'@'%';
+alter user 'data_user'@'%' identified with mysql_native_password by 'data';
 
 CREATE DATABASE IF NOT EXISTS linux_card_db
     DEFAULT CHARACTER SET utf8mb4
